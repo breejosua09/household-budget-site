@@ -2,6 +2,7 @@
 
 export const CURRENT_MONTH_LABEL = 'November 2026';
 export const TODAY_DAY = 28; // 28 November 2026
+export const DAYS_IN_MONTH = 30; // November has 30 days
 
 export const seedState = {
   categories: [
@@ -66,6 +67,19 @@ export const seedState = {
     { month: 'Oct', label: 'Oct 2026', income: 6910, expenses: 5065 },
     { month: 'Nov', label: 'Nov 2026', income: 6960, expenses: 4974.21 },
   ],
+
+  previousMonthSpentByCategory: {
+    groceries: 845.00,
+    housing: 2295.00,
+    utilities: 295.00,
+    transport: 392.00,
+    dining: 248.00,
+    health: 195.00,
+    entertainment: 138.00,
+    kids: 495.00,
+    subscriptions: 54.50,
+    misc: 107.50,
+  },
 
   goals: [
     {

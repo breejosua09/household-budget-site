@@ -273,6 +273,11 @@ h2 {
   background: var(--red-soft);
 }
 
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* Cards & Summary Grid */
 .card {
   background: var(--surface);
@@ -285,9 +290,10 @@ h2 {
 
 .card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   margin-bottom: 14px;
 }
 
@@ -404,6 +410,82 @@ h2 {
 }
 
 /* Dashboard Specific */
+.insight-period {
+  font-size: 12px;
+}
+
+.insights-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.insight-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 15px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+}
+
+.insight-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.insight-main {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.insight-vs {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.insight-detail {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.shift-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.shift-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.shift-cat {
+  font-weight: 600;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shift-val {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 .coming-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -622,6 +704,7 @@ h2 {
   display: flex;
   flex-direction: column;
   gap: 4px;
+  min-width: 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--muted);
@@ -658,6 +741,61 @@ h2 {
   color: var(--red);
   font-size: 13px;
   font-weight: 600;
+}
+
+/* Transaction Filter Toolbar & Empty State */
+.tx-toolbar {
+  display: grid;
+  grid-template-columns: minmax(200px, 1.8fr) minmax(160px, 1fr) minmax(150px, 0.9fr) auto;
+  gap: 10px;
+  align-items: end;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.tx-toolbar-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.tx-desc-cell {
+  overflow-wrap: anywhere;
+}
+
+.tx-results-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.tx-results-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.tx-empty-state {
+  text-align: center;
+  padding: 32px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-soft);
+  border: 1px dashed var(--border-strong);
+}
+
+.tx-empty-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.tx-empty-state .muted {
+  margin: 0 0 14px;
+  font-size: 13px;
 }
 
 /* Tables */
@@ -914,6 +1052,10 @@ h2 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
+  .tx-toolbar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .dashboard-charts,
   .dashboard-lower {
     grid-template-columns: 1fr;
@@ -994,11 +1136,17 @@ h2 {
     font-size: 20px;
   }
 
+  .insights-grid,
   .coming-grid,
   .goals-grid,
   .doughnut-wrap,
-  .tx-form {
+  .tx-form,
+  .tx-toolbar {
     grid-template-columns: 1fr;
+  }
+
+  .tx-toolbar-actions .btn {
+    width: 100%;
   }
 
   .card {

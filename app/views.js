@@ -1,6 +1,6 @@
 // Views, money helpers, and canvas chart drawing for HearthBudget.
 
-import { TODAY_DAY } from './data.js';
+import { DAYS_IN_MONTH, TODAY_DAY } from './data.js';
 
 export const escapeHtml = (value) =>
   String(value).replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
@@ -271,9 +271,176 @@ function drawDoughnutChart(canvas, slices, totalSpent) {
   ctx.fillText(formatMoney(totalSpent), cx, cy + 9);
 }
 
+export function computeMonthlyInsights(state, summary) {
+  const { totalSpent, savingsRate, spentByCategory, totalBudgeted } = summary;
+  const prevMap = state.previousMonthSpentByCategory ?? {};
+
+  const knownIds = new Set(state.categories.map((c) => c.id));
+  const extraIds = [...Object.keys(spentByCategory), ...Object.keys(prevMap)].filter(
+    (id) => !knownIds.has(id),
+  );
+  const allCategories = [
+    ...state.categories,
+    ...extraIds.map((id) => getCategoryInfo(state.categories, id)),
+  ];
+
+  let topCategory = null;
+  let biggestIncrease = null;
+  let biggestDecrease = null;
+
+  for (const cat of allCategories) {
+    const novSpent = spentByCategory[cat.id] ?? 0;
+    const octSpent = prevMap[cat.id] ?? 0;
+    const delta = novSpent - octSpent;
+    const pctChange = octSpent > 0 ? (delta / octSpent) * 100 : null;
+
+    if (novSpent > 0 && (!topCategory || novSpent > topCategory.spent)) {
+      topCategory = {
+        cat,
+        spent: novSpent,
+        sharePct: totalSpent > 0 ? (novSpent / totalSpent) * 100 : 0,
+      };
+    }
+
+    if (delta > 0 && (!biggestIncrease || delta > biggestIncrease.delta)) {
+      biggestIncrease = { cat, delta, pctChange };
+    }
+
+    if (delta < 0 && (!biggestDecrease || delta < biggestDecrease.delta)) {
+      biggestDecrease = { cat, delta, pctChange };
+    }
+  }
+
+  const octHistory = state.monthlyHistory.find((m) => m.month === 'Oct');
+  const octSavingsRate =
+    octHistory && octHistory.income > 0
+      ? ((octHistory.income - octHistory.expenses) / octHistory.income) * 100
+      : 0;
+  const savingsRateDelta = savingsRate - octSavingsRate;
+
+  const elapsedDays = Math.min(DAYS_IN_MONTH, Math.max(1, TODAY_DAY));
+  const projectedSpend = (totalSpent / elapsedDays) * DAYS_IN_MONTH;
+  const paceVariance = totalBudgeted - projectedSpend;
+  const isOnTrack = projectedSpend <= totalBudgeted;
+
+  return {
+    topCategory,
+    biggestIncrease,
+    biggestDecrease,
+    octSavingsRate,
+    savingsRateDelta,
+    projectedSpend,
+    paceVariance,
+    isOnTrack,
+  };
+}
+
+function formatDeltaPct(pctChange) {
+  if (pctChange === null || !Number.isFinite(pctChange)) return 'new';
+  const sign = pctChange > 0 ? '+' : '';
+  return `${sign}${pctChange.toFixed(1)}%`;
+}
+
+function renderMonthlyInsightsPanel(state, summary) {
+  const insights = computeMonthlyInsights(state, summary);
+  const {
+    topCategory,
+    biggestIncrease,
+    biggestDecrease,
+    octSavingsRate,
+    savingsRateDelta,
+    projectedSpend,
+    paceVariance,
+    isOnTrack,
+  } = insights;
+
+  const topBlock = topCategory
+    ? `<strong class="insight-main">${escapeHtml(topCategory.cat.icon)} ${escapeHtml(topCategory.cat.name)}</strong>
+       <span class="insight-detail"><strong>${formatMoney(topCategory.spent)}</strong> · ${topCategory.sharePct.toFixed(1)}% of total expenses</span>`
+    : '<strong class="insight-main muted">No expenses yet</strong><span class="insight-detail">Add transactions to see top spending</span>';
+
+  const incLine = biggestIncrease
+    ? `<div class="shift-row">
+         <span class="shift-cat">▲ ${escapeHtml(biggestIncrease.cat.icon)} ${escapeHtml(biggestIncrease.cat.name)}</span>
+         <span class="shift-val amt-neg">${formatSignedMoney(biggestIncrease.delta)} (${formatDeltaPct(biggestIncrease.pctChange)})</span>
+       </div>`
+    : '<div class="shift-row"><span class="muted">No category increase vs Oct</span></div>';
+
+  const decLine = biggestDecrease
+    ? `<div class="shift-row">
+         <span class="shift-cat">▼ ${escapeHtml(biggestDecrease.cat.icon)} ${escapeHtml(biggestDecrease.cat.name)}</span>
+         <span class="shift-val amt-pos">${formatSignedMoney(biggestDecrease.delta)} (${formatDeltaPct(biggestDecrease.pctChange)})</span>
+       </div>`
+    : '<div class="shift-row"><span class="muted">No category decrease vs Oct</span></div>';
+
+  const rateSign = savingsRateDelta > 0 ? '+' : '';
+  const rateTone = savingsRateDelta >= 0 ? 'ok' : 'over';
+  const rateBadge =
+    Math.abs(savingsRateDelta) < 0.05
+      ? '<span class="status-pill status-neutral">Same as Oct</span>'
+      : `<span class="status-pill status-${rateTone}">${rateSign}${savingsRateDelta.toFixed(1)} pts vs Oct</span>`;
+
+  const pacePill = isOnTrack
+    ? '<span class="status-pill status-ok">On track</span>'
+    : '<span class="status-pill status-over">Over pace</span>';
+
+  const paceVerdict = isOnTrack
+    ? `On track — projected <strong>${formatMoney(paceVariance)}</strong> under the ${formatMoney(summary.totalBudgeted)} limit`
+    : `Over pace — projected <strong>${formatMoney(Math.abs(paceVariance))}</strong> above the ${formatMoney(summary.totalBudgeted)} limit`;
+
+  const rateDetail =
+    summary.totalIncome <= 0
+      ? 'No November income recorded yet'
+      : savingsRateDelta >= 0
+        ? 'Saving a larger share of income than October'
+        : 'Saving a smaller share of income than October';
+
+  return `
+    <section class="card insights-panel" aria-label="Monthly insights">
+      <div class="card-head">
+        <h2>Monthly insights</h2>
+        <span class="muted insight-period">Through Nov ${TODAY_DAY} vs October 2026</span>
+      </div>
+      <div class="insights-grid">
+        <article class="insight-tile">
+          <span class="stat-label">Top Spending Category</span>
+          ${topBlock}
+        </article>
+
+        <article class="insight-tile">
+          <span class="stat-label">Biggest Changes vs Oct</span>
+          <div class="shift-list">
+            ${incLine}
+            ${decLine}
+          </div>
+        </article>
+
+        <article class="insight-tile">
+          <div class="insight-top-row">
+            <span class="stat-label">Savings Rate vs Oct</span>
+            ${rateBadge}
+          </div>
+          <strong class="insight-main">${summary.savingsRate.toFixed(1)}% <span class="insight-vs">vs ${octSavingsRate.toFixed(1)}%</span></strong>
+          <span class="insight-detail">${rateDetail}</span>
+        </article>
+
+        <article class="insight-tile">
+          <div class="insight-top-row">
+            <span class="stat-label">Budget Pace</span>
+            ${pacePill}
+          </div>
+          <strong class="insight-main">${formatMoney(projectedSpend)} <span class="insight-vs">projected</span></strong>
+          <span class="insight-detail">${paceVerdict}</span>
+        </article>
+      </div>
+    </section>
+  `;
+}
+
 export function renderDashboard(state, actions) {
   const summary = computeSummary(state);
   const { totalIncome, totalSpent, leftToSpend, savingsRate, spentByCategory } = summary;
+  const insightsHtml = renderMonthlyInsightsPanel(state, summary);
 
   const recentSix = sortTransactionsChronological(state.transactions)
     .reverse()
@@ -414,6 +581,8 @@ export function renderDashboard(state, actions) {
       </article>
     </section>
 
+    ${insightsHtml}
+
     <section class="card coming-strip">
       <div class="card-head">
         <h2>Coming up</h2>
@@ -501,6 +670,132 @@ export function renderDashboard(state, actions) {
   };
 }
 
+const txFilters = {
+  query: '',
+  category: 'all',
+  type: 'all',
+};
+
+export function filterTransactionRows(rows, filters) {
+  const query = String(filters.query || '').trim().toLowerCase();
+  const category = filters.category || 'all';
+  const type = filters.type || 'all';
+
+  return rows.filter(({ tx }) => {
+    if (query && !tx.description.toLowerCase().includes(query)) return false;
+    if (category !== 'all' && tx.categoryId !== category) return false;
+    if (type === 'expense' && tx.amount >= 0) return false;
+    if (type === 'income' && tx.amount < 0) return false;
+    return true;
+  });
+}
+
+function escapeCsvCell(value) {
+  const str = String(value ?? '');
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function buildTransactionsCsv(rows, categories) {
+  const header = ['date', 'description', 'category', 'amount'].join(',');
+  const lines = rows.map(({ tx }) => {
+    const cat = getCategoryInfo(categories, tx.categoryId);
+    return [
+      escapeCsvCell(tx.date),
+      escapeCsvCell(tx.description),
+      escapeCsvCell(cat.name),
+      escapeCsvCell(tx.amount.toFixed(2)),
+    ].join(',');
+  });
+  return [header, ...lines].join('\r\n');
+}
+
+function renderTransactionResultsHtml(state, newestFirst, filters) {
+  const matched = filterTransactionRows(newestFirst, filters);
+  const totalCount = newestFirst.length;
+  const matchCount = matched.length;
+  const matchedNet = matched.reduce((sum, { tx }) => sum + tx.amount, 0);
+  const hasActiveFilters =
+    Boolean(filters.query.trim()) || filters.category !== 'all' || filters.type !== 'all';
+
+  const summaryLine = hasActiveFilters
+    ? `Showing <strong>${matchCount}</strong> of ${totalCount} ${totalCount === 1 ? 'transaction' : 'transactions'} · Matching net: <strong class="${matchedNet >= 0 ? 'amt-pos' : 'amt-neg'}">${formatSignedMoney(matchedNet)}</strong>`
+    : `Showing <strong>${matchCount}</strong> ${matchCount === 1 ? 'transaction' : 'transactions'} · Net total: <strong class="${matchedNet >= 0 ? 'amt-pos' : 'amt-neg'}">${formatSignedMoney(matchedNet)}</strong>`;
+
+  if (matchCount === 0) {
+    const emptyTitle =
+      totalCount === 0
+        ? 'No transactions recorded for November 2026 yet.'
+        : 'No transactions match your current filters.';
+    const clearBtn = hasActiveFilters
+      ? '<button type="button" class="btn btn-sm btn-secondary js-clear-filters">Clear filters</button>'
+      : '';
+    return `
+      <div class="tx-results-bar">
+        <p class="tx-results-summary">${summaryLine}</p>
+      </div>
+      <div class="tx-empty-state">
+        <p class="tx-empty-title">${emptyTitle}</p>
+        <p class="muted">Try broadening your search text or switching the category and type filters.</p>
+        ${clearBtn}
+      </div>
+    `;
+  }
+
+  const rowsHtml = matched
+    .map(({ tx, runningNet }) => {
+      const cat = getCategoryInfo(state.categories, tx.categoryId);
+      const signClass = tx.amount >= 0 ? 'amt-pos' : 'amt-neg';
+      const runClass = runningNet >= 0 ? 'amt-pos' : 'amt-neg';
+      return `
+        <tr>
+          <td data-label="Date">${formatDateShort(tx.date)}</td>
+          <td data-label="Description" class="tx-desc-cell">${escapeHtml(tx.description)}</td>
+          <td data-label="Category"><span class="cat-chip">${escapeHtml(cat.icon)} ${escapeHtml(cat.name)}</span></td>
+          <td data-label="Amount" class="num-col ${signClass}">${formatSignedMoney(tx.amount)}</td>
+          <td data-label="Running Net" class="num-col ${runClass}">${formatSignedMoney(runningNet)}</td>
+          <td class="action-col">
+            <button type="button" class="btn btn-sm btn-danger-ghost js-delete-tx" data-tx-id="${escapeHtml(tx.id)}">Delete</button>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="tx-results-bar">
+      <p class="tx-results-summary">${summaryLine}</p>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table tx-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Description</th>
+            <th>Category</th>
+            <th class="num-col">Amount</th>
+            <th class="num-col">Running Net</th>
+            <th class="action-col">Action</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+        </tbody>
+        <tfoot>
+          <tr class="table-total-row">
+            <td colspan="3"><strong>${hasActiveFilters ? `Filtered Total (${matchCount} entries)` : `Month Running Total (${matchCount} entries)`}</strong></td>
+            <td class="num-col ${matchedNet >= 0 ? 'amt-pos' : 'amt-neg'}"><strong>${formatSignedMoney(matchedNet)}</strong></td>
+            <td class="num-col"></td>
+            <td></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  `;
+}
+
 export function renderTransactions(state, actions) {
   const summary = computeSummary(state);
   const chronological = sortTransactionsChronological(state.transactions);
@@ -520,30 +815,19 @@ export function renderTransactions(state, actions) {
     '<option value="income">💼 Income / Paycheck</option>',
   ].join('');
 
-  const rowsHtml = newestFirst.length
-    ? newestFirst
-        .map(({ tx, runningNet }) => {
-          const cat = getCategoryInfo(state.categories, tx.categoryId);
-          const signClass = tx.amount >= 0 ? 'amt-pos' : 'amt-neg';
-          const runClass = runningNet >= 0 ? 'amt-pos' : 'amt-neg';
-          return `
-            <tr>
-              <td data-label="Date">${formatDateShort(tx.date)}</td>
-              <td data-label="Description" class="tx-desc-cell">${escapeHtml(tx.description)}</td>
-              <td data-label="Category"><span class="cat-chip">${escapeHtml(cat.icon)} ${escapeHtml(cat.name)}</span></td>
-              <td data-label="Amount" class="num-col ${signClass}">${formatSignedMoney(tx.amount)}</td>
-              <td data-label="Running Net" class="num-col ${runClass}">${formatSignedMoney(runningNet)}</td>
-              <td class="action-col">
-                <button type="button" class="btn btn-sm btn-danger-ghost js-delete-tx" data-tx-id="${escapeHtml(tx.id)}">Delete</button>
-              </td>
-            </tr>
-          `;
-        })
-        .join('')
-    : '<tr><td colspan="6" class="empty-cell">No transactions recorded for November 2026.</td></tr>';
+  const filterCategoryOptions = [
+    `<option value="all"${txFilters.category === 'all' ? ' selected' : ''}>All categories</option>`,
+    ...state.categories.map(
+      (c) =>
+        `<option value="${escapeHtml(c.id)}"${txFilters.category === c.id ? ' selected' : ''}>${escapeHtml(c.icon)} ${escapeHtml(c.name)}</option>`,
+    ),
+    `<option value="income"${txFilters.category === 'income' ? ' selected' : ''}>💼 Income</option>`,
+  ].join('');
 
   const count = state.transactions.length;
   const net = summary.leftToSpend;
+  const initialMatched = filterTransactionRows(newestFirst, txFilters);
+  const initialResultsHtml = renderTransactionResultsHtml(state, newestFirst, txFilters);
 
   const html = `
     <div class="page-head">
@@ -593,30 +877,37 @@ export function renderTransactions(state, actions) {
     </section>
 
     <section class="card">
-      <div class="table-wrap">
-        <table class="data-table tx-table">
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Description</th>
-              <th>Category</th>
-              <th class="num-col">Amount</th>
-              <th class="num-col">Running Net</th>
-              <th class="action-col">Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rowsHtml}
-          </tbody>
-          <tfoot>
-            <tr class="table-total-row">
-              <td colspan="3"><strong>Month Running Total (${count} entries)</strong></td>
-              <td class="num-col ${net >= 0 ? 'amt-pos' : 'amt-neg'}"><strong>${formatSignedMoney(net)}</strong></td>
-              <td class="num-col ${net >= 0 ? 'amt-pos' : 'amt-neg'}"><strong>${formatSignedMoney(net)}</strong></td>
-              <td></td>
-            </tr>
-          </tfoot>
-        </table>
+      <div class="tx-toolbar" role="search" aria-label="Filter transactions">
+        <label class="field tx-search-field">
+          <span>Search description</span>
+          <input type="search" id="tx-search-input" placeholder="Search store, bill, paycheck..." value="${escapeHtml(txFilters.query)}">
+        </label>
+        <label class="field">
+          <span>Category</span>
+          <select id="tx-filter-category">
+            ${filterCategoryOptions}
+          </select>
+        </label>
+        <label class="field">
+          <span>Type</span>
+          <select id="tx-filter-type">
+            <option value="all"${txFilters.type === 'all' ? ' selected' : ''}>All</option>
+            <option value="expense"${txFilters.type === 'expense' ? ' selected' : ''}>Expenses only</option>
+            <option value="income"${txFilters.type === 'income' ? ' selected' : ''}>Income only</option>
+          </select>
+        </label>
+        <div class="tx-toolbar-actions">
+          <button type="button" id="tx-clear-filters" class="btn btn-secondary"${!txFilters.query.trim() && txFilters.category === 'all' && txFilters.type === 'all' ? ' disabled' : ''}>
+            Clear
+          </button>
+          <button type="button" id="tx-export-csv" class="btn btn-secondary"${initialMatched.length === 0 ? ' disabled' : ''}>
+            Export CSV
+          </button>
+        </div>
+      </div>
+
+      <div id="tx-results-region">
+        ${initialResultsHtml}
       </div>
     </section>
   `;
@@ -628,6 +919,79 @@ export function renderTransactions(state, actions) {
       const typeSelect = root.querySelector('#tx-type-select');
       const catSelect = root.querySelector('#tx-category-select');
       const errEl = root.querySelector('#tx-form-error');
+
+      const searchInput = root.querySelector('#tx-search-input');
+      const filterCategory = root.querySelector('#tx-filter-category');
+      const filterType = root.querySelector('#tx-filter-type');
+      const clearFiltersBtn = root.querySelector('#tx-clear-filters');
+      const exportBtn = root.querySelector('#tx-export-csv');
+      const resultsRegion = root.querySelector('#tx-results-region');
+
+      const hasActiveFilters = () =>
+        Boolean(txFilters.query.trim()) ||
+        txFilters.category !== 'all' ||
+        txFilters.type !== 'all';
+
+      const refreshResults = () => {
+        const matched = filterTransactionRows(newestFirst, txFilters);
+        resultsRegion.innerHTML = renderTransactionResultsHtml(state, newestFirst, txFilters);
+        exportBtn.disabled = matched.length === 0;
+        clearFiltersBtn.disabled = !hasActiveFilters();
+      };
+
+      const resetFilters = () => {
+        txFilters.query = '';
+        txFilters.category = 'all';
+        txFilters.type = 'all';
+        searchInput.value = '';
+        filterCategory.value = 'all';
+        filterType.value = 'all';
+        refreshResults();
+      };
+
+      searchInput.addEventListener('input', () => {
+        txFilters.query = searchInput.value;
+        refreshResults();
+      });
+
+      filterCategory.addEventListener('change', () => {
+        txFilters.category = filterCategory.value;
+        refreshResults();
+      });
+
+      filterType.addEventListener('change', () => {
+        txFilters.type = filterType.value;
+        refreshResults();
+      });
+
+      clearFiltersBtn.addEventListener('click', resetFilters);
+
+      exportBtn.addEventListener('click', () => {
+        const matched = filterTransactionRows(newestFirst, txFilters);
+        const csv = buildTransactionsCsv(matched, state.categories);
+        const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = 'hearthbudget-transactions-nov-2026.csv';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 0);
+      });
+
+      resultsRegion.addEventListener('click', (e) => {
+        if (!(e.target instanceof Element)) return;
+        const deleteBtn = e.target.closest('.js-delete-tx');
+        if (deleteBtn) {
+          actions.deleteTransaction(deleteBtn.dataset.txId);
+          return;
+        }
+        const clearBtn = e.target.closest('.js-clear-filters');
+        if (clearBtn) {
+          resetFilters();
+        }
+      });
 
       typeSelect.addEventListener('change', () => {
         if (typeSelect.value === 'income') {
@@ -654,12 +1018,6 @@ export function renderTransactions(state, actions) {
         errEl.hidden = true;
         const signedAmount = type === 'income' ? Math.abs(rawAmount) : -Math.abs(rawAmount);
         actions.addTransaction({ date, description, categoryId, amount: signedAmount });
-      });
-
-      root.querySelectorAll('.js-delete-tx').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          actions.deleteTransaction(btn.dataset.txId);
-        });
       });
     },
   };
